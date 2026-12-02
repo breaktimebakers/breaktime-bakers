@@ -8,6 +8,11 @@ const colors = {
   cyan: "\x1b[36m",
 };
 
+const MAX_URL_LENGTH = 200;
+const MAX_MESSAGE_LENGTH = 300;
+
+const truncate = (str, max) => (str.length > max ? `${str.slice(0, max)}…[truncated]` : str);
+
 const getMethodColor = (method) => {
   switch (method) {
     case "GET":
@@ -26,12 +31,14 @@ const getMethodColor = (method) => {
 
 export const requestLogger = (req, res, next) => {
   let responseMessage = "";
+  let isJsonResponse = false;
   const startTime = Date.now();
 
   const originalJson = res.json.bind(res);
   const originalSend = res.send.bind(res);
 
   res.json = (body) => {
+    isJsonResponse = true;
     if (body && typeof body === "object") {
       responseMessage = body.message ?? body.error ?? "";
     }
@@ -39,20 +46,30 @@ export const requestLogger = (req, res, next) => {
   };
 
   res.send = (body) => {
-    if (typeof body === "string") {
+    // res.json() calls res.send() internally with the stringified body —
+    // skip that so we keep only the message, not the whole payload.
+    if (!isJsonResponse && typeof body === "string") {
       responseMessage = body;
     }
     return originalSend(body);
   };
 
   res.on("finish", () => {
-    const requestStatus = res.statusCode >= 200 && res.statusCode < 400 ? "PASS" : "FAIL";
+    const isSuccess = res.statusCode >= 200 && res.statusCode < 400;
+    const requestStatus = isSuccess ? "PASS" : "FAIL";
     const duration = `${Date.now() - startTime}ms`;
-    const timestamp = new Date().toLocaleString("en-IN", { hour12: true });
-    const route = req.originalUrl;
-    const message = responseMessage || "No message";
-    const statusColor = requestStatus === "PASS" ? colors.green : colors.red;
+    const timestamp = new Date().toLocaleString("en-IN", {
+      hour12: true,
+      timeZone: "Asia/Kolkata",
+    });
+    const route = truncate(req.originalUrl, MAX_URL_LENGTH);
+    const statusColor = isSuccess ? colors.green : colors.red;
     const methodColor = getMethodColor(req.method);
+
+    // Only failures get a message — successes don't need their payload logged.
+    const messagePart = isSuccess
+      ? ""
+      : ` - ${truncate(String(responseMessage || "No message"), MAX_MESSAGE_LENGTH)}`;
 
     console.log(
       `${colors.dim}${timestamp}${colors.reset} ` +
@@ -60,8 +77,8 @@ export const requestLogger = (req, res, next) => {
         `${methodColor}${req.method}${colors.reset} ` +
         `${route} ` +
         `${colors.cyan}${res.statusCode}${colors.reset} ` +
-        `${colors.dim}${duration}${colors.reset} ` +
-        `- ${message}`,
+        `${colors.dim}${duration}${colors.reset}` +
+        messagePart,
     );
   });
 
